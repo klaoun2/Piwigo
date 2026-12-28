@@ -53,6 +53,23 @@ function ws_addDefaultMethods( $arr )
     'f_min_date_created' =>   array('default'=>null),
     'f_max_date_created' =>   array('default'=>null),
     );
+
+  // "display" parameter shared by image list methods
+  $display_params = array(
+    'display' => array('default'=>'basics',
+                       'info'=>'Comma separated list of fields (see method description)'),
+    );
+  $display_description = '
+<br><br><b>display</b> controls which data are returned for each image (default "basics", the historical response), possible values are:<br>
+basics, all,<br>
+is_favorite, width, height, hit, file, name, name_raw, comment, comment_raw, date_creation, date_available,<br>
+author, filesize, rating_score, date_metadata_update, latitude, longitude, lastmodified,<br>
+added_by, level, md5sum, rotation, coi, representative_ext,<br>
+page_url, element_url, download_url, derivatives,<br>
+derivatives.&lt;type&gt; for a single size, where type is one of: '.implode(', ', ImageStdParams::get_all_types()).'<br>
+(<b>available_sizes</b> in pwg.session.getStatus lists the sizes enabled on this gallery, a disabled size falls back to the closest enabled one),<br>
+categories, tags (all the tags of the image, same format as pwg.images.getInfo), nb_comments.<br>
+<b>id</b> is always returned. Example: display=basics,tags or display=width,height,element_url,derivatives.square,tags';
   
   $service->addMethod(
       'pwg.getVersion',
@@ -137,10 +154,11 @@ function ws_addDefaultMethods( $arr )
                               'type'=>WS_TYPE_INT|WS_TYPE_POSITIVE),
         'order' =>      array('default'=>null,
                               'info'=>'id, file, name, hit, rating_score, date_creation, date_available, random'),
-        ), $f_params),
+        ), $f_params, $display_params),
       'Returns elements for the corresponding categories.
 <br><b>cat_id</b> can be empty if <b>recursive</b> is true.
-<br><b>order</b> comma separated fields for sorting',
+<br><b>order</b> comma separated fields for sorting'.$display_description.'
+<br>In this method, "basics" also includes <b>categories</b>.',
       $ws_functions_root . 'pwg.categories.php'
     );
 
@@ -245,8 +263,21 @@ function ws_addDefaultMethods( $arr )
                                 'type'=>WS_TYPE_INT|WS_TYPE_POSITIVE),
         'order' =>        array('default'=>null,
                                 'info'=>'id, file, name, hit, rating_score, date_creation, date_available, random'),
-        ), $f_params),
-      'Returns elements for the corresponding query search.',
+        ), $f_params, $display_params),
+      'Returns elements for the corresponding query search.'.$display_description,
+      $ws_functions_root . 'pwg.images.php'
+    );
+
+  $service->addMethod(
+      'pwg.images.getList',
+      'ws_images_getList',
+      array_merge(array(
+        'image_id' => array('flags'=>WS_PARAM_FORCE_ARRAY,
+                            'type'=>WS_TYPE_ID,
+                            'info'=>'at most '.$conf['ws_max_images_per_page'].' ids'),
+        ), $display_params),
+      'Returns elements for a list of image ids, in the same order.
+<br>Images that do not exist or that the user is not allowed to see are left out, without error.'.$display_description,
       $ws_functions_root . 'pwg.images.php'
     );
 
@@ -391,8 +422,9 @@ function ws_addDefaultMethods( $arr )
                                 'type'=>WS_TYPE_INT|WS_TYPE_POSITIVE),
         'order' =>        array('default'=>null,
                                 'info'=>'id, file, name, hit, rating_score, date_creation, date_available, random'),
-        ), $f_params),
-      'Returns elements for the corresponding tags. Fill at least tag_id, tag_url_name or tag_name.',
+        ), $f_params, $display_params),
+      'Returns elements for the corresponding tags. Fill at least tag_id, tag_url_name or tag_name.'.$display_description.'
+<br>For this method, "basics" also returns <b>tags</b>, limited to the requested tags. Add "tags" to get all the tags of the image. <b>rank</b> is always returned.',
       $ws_functions_root . 'pwg.tags.php'
     );
 
@@ -631,6 +663,30 @@ function ws_addDefaultMethods( $arr )
     );
 
   $service->addMethod(
+      'pwg.categories.getAdminImages',
+      'ws_categories_getAdminImages',
+      array(
+        'cat_id' => array(
+          'type' => WS_TYPE_ID
+        ),
+        'per_page' => array(
+          'default' => 100,
+          'maxValue' => $conf['ws_max_images_per_page'],
+          'type' => WS_TYPE_INT|WS_TYPE_POSITIVE
+        ),
+        'page' => array(
+          'default' => 0,
+          'type' => WS_TYPE_INT|WS_TYPE_POSITIVE
+        ),
+        ),
+      'Returns the photos of an album, without permission check.',
+      $ws_functions_root . 'pwg.categories.php',
+      array(
+        'admin_only' => true,
+        )
+    );
+
+  $service->addMethod(
       'pwg.categories.add',
       'ws_categories_add',
       array(
@@ -679,6 +735,25 @@ function ws_addDefaultMethods( $arr )
 <br>Set parent as 0 to move to gallery root. Only virtual categories can be moved.',
       $ws_functions_root . 'pwg.categories.php',
       array('admin_only'=>true, 'post_only'=>true)
+    );
+
+  $service->addMethod(
+      'pwg.categories.getRepresentative',
+      'ws_categories_getRepresentative',
+      array(
+        'category_id' =>  array(
+          'flags' => WS_PARAM_FORCE_ARRAY,
+          'type' => WS_TYPE_ID
+        ),
+        'thumbnail_size' => array(
+          'default' => IMG_SQUARE,
+          'info' => implode(',', array_keys(ImageStdParams::get_defined_type_map()))),
+        ),
+      'Returns the representative photo of albums, without permission check.',
+      $ws_functions_root . 'pwg.categories.php',
+      array(
+        'admin_only' => true,
+        )
     );
 
   $service->addMethod(
@@ -790,6 +865,17 @@ function ws_addDefaultMethods( $arr )
     );
 
   $service->addMethod(
+      'pwg.images.getAdminInfo',
+      'ws_images_getAdminInfo',
+      array(
+        'image_id' => array('type'=>WS_TYPE_ID),
+        ),
+      'Returns information about an image, without permission check.',
+      $ws_functions_root . 'pwg.images.php',
+      array('admin_only'=>true)
+    );
+
+  $service->addMethod(
       'pwg.images.exist',
       'ws_images_exist',
       array(
@@ -852,7 +938,9 @@ function ws_addDefaultMethods( $arr )
       'pwg.images.setInfo',
       'ws_images_setInfo',
       array(
-        'image_id' =>       array('type'=>WS_TYPE_ID),
+        'image_id' =>       array('flags'=>WS_PARAM_FORCE_ARRAY,
+                                  'type'=>WS_TYPE_ID,
+                                  'info'=>'one or several ids'),
         'file' =>           array('default'=>null),
         'name' =>           array('default'=>null),
         'author' =>         array('default'=>null),
@@ -865,13 +953,21 @@ function ws_addDefaultMethods( $arr )
         'level' =>          array('default'=>null,
                                   'maxValue'=>max($conf['available_permission_levels']),
                                   'type'=>WS_TYPE_INT|WS_TYPE_POSITIVE),
+        'latitude' =>       array('default'=>null,
+                                  'type'=>WS_TYPE_FLOAT,
+                                  'info'=>'between -90 and 90, to be used with longitude'),
+        'longitude' =>      array('default'=>null,
+                                  'type'=>WS_TYPE_FLOAT,
+                                  'info'=>'between -180 and 180, to be used with latitude'),
         'single_value_mode' =>    array('default'=>'fill_if_empty'),
         'multiple_value_mode' =>  array('default'=>'append'),
         'pwg_token' => array('flags'=>WS_PARAM_OPTIONAL),
         ),
-      'Changes properties of an image.
+      'Changes properties of an image, or of several images at once.
+<br>With several <b>image_id</b>, the same values are applied to all images (as the global mode of the batch manager): <b>single_value_mode</b> and <b>multiple_value_mode</b> are evaluated image by image, <b>file</b> is not allowed. All images must exist, otherwise nothing is changed.
 <br><b>single_value_mode</b> can be "fill_if_empty" (only use the input value if the corresponding values is currently empty) or "replace"
-(overwrite any existing value) and applies to single values properties like name/author/date_creation/comment.
+(overwrite any existing value) and applies to single values properties like name/author/date_creation/comment/latitude/longitude.
+<br><b>latitude</b> and <b>longitude</b> must be given together. Use "replace" and empty values to remove the coordinates.
 <br><b>multiple_value_mode</b> can be "append" (no change on existing values, add the new values) or "replace" and applies to multiple values properties like tag_ids/categories.
 <br><b>pwg_token</b> required if you want to use HTML in name/comment/author.',
       $ws_functions_root . 'pwg.images.php',
@@ -1366,7 +1462,7 @@ enabled_high, registration_date, registration_date_string, registration_date_sin
   $service->addMethod(
       'pwg.users.favorites.getList',
       'ws_users_favorites_getList',
-      array(
+      array_merge(array(
         'per_page' => array(
           'default'=>100,
           'maxValue'=>$conf['ws_max_images_per_page'],
@@ -1380,8 +1476,9 @@ enabled_high, registration_date, registration_date_string, registration_date_sin
           'default'=>null,
           'info'=>'id, file, name, hit, rating_score, date_creation, date_available, random'
         )
-      ),
-      'Returns the favorite images of the current user.',
+      ), $display_params),
+      'Returns the favorite images of the current user.'.$display_description.'
+<br>For this method, "basics" does not return <b>is_favorite</b>.',
       $ws_functions_root . 'pwg.users.php'
     );
 
@@ -1465,7 +1562,7 @@ enabled_high, registration_date, registration_date_string, registration_date_sin
         ),
         'allwords_fields' => array(
           'flags' => WS_PARAM_OPTIONAL|WS_PARAM_FORCE_ARRAY,
-          'info' => 'values among [name, comment, tags, file, author, cat-title, cat-desc]',
+          'info' => 'values among [name, comment, tags, file, author, cat-title, cat-desc] and the fields added by plugins',
         ),
         'tags' => array(
           'flags' => WS_PARAM_OPTIONAL|WS_PARAM_FORCE_ARRAY,

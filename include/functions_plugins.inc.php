@@ -407,13 +407,19 @@ function autoupdate_plugin(&$plugin)
       $classname = str_replace('-', '_', $classname);
 
       $plugin_maintain = new $classname($plugin['id']);
-      $plugin_maintain->update($plugin['version'], $fs_version, $page['errors']);
+      $plugin_maintain->update($old_version, $fs_version, $page['errors']);
     }
 
     // update database (only on production). We want to avoid registering an "auto" to "auto" update,
     // which happens for each "version=auto" plugin on each page load.
     if ($new_version != $old_version)
     {
+      // Compiled templates may contain the output of prefilters from the previous version of the
+      // plugin. The global $template is not available yet and we can't wait for it: the script may
+      // end before (redirection, authentication failure...) and the purge would never be done.
+      $purge_template = new Template();
+      $purge_template->delete_compiled_templates();
+
       $query = '
 UPDATE '. PLUGINS_TABLE .'
   SET version = "'. $plugin['version'] .'"

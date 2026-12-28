@@ -954,7 +954,6 @@
                 }
             }
             
-            ImageDestroy($image);
         }
     
         //----------------------------------------------------------------------
@@ -969,7 +968,6 @@
                 ImageJpeg($image, $filename, $q);            
             }
             
-            ImageDestroy($image);
         }
     
         //----------------------------------------------------------------------
@@ -998,7 +996,6 @@
             
             $target_image =ImageCreate($imgW * $pixelPerPoint, $imgH * $pixelPerPoint);
             ImageCopyResized($target_image, $base_image, 0, 0, 0, 0, $imgW * $pixelPerPoint, $imgH * $pixelPerPoint, $imgW, $imgH);
-            ImageDestroy($base_image);
             
             return $target_image;
         }
@@ -1057,7 +1054,6 @@
         
             if(!QRinput::check($mode, $size, $setData)) {
                 throw new Exception('Error m:'.$mode.',s:'.$size.',d:'.join(',',$setData));
-                return null;
             }
             
             $this->mode = $mode;
@@ -1295,7 +1291,6 @@
         {
             if ($version < 0 || $version > QRSPEC_VERSION_MAX || $level > QR_ECLEVEL_H) {
                 throw new Exception('Invalid version no');
-                return NULL;
             }
             
             $this->version = $version;
@@ -2884,7 +2879,6 @@
             $ret = $this->init($spec);
             if($ret < 0) {
                 throw new Exception('block alloc error');
-                return null;
             }
 
             $this->count = 0;

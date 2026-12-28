@@ -268,7 +268,13 @@ class pwg_image
 
   static function get_rotation_angle($source_filepath)
   {
-    list($width, $height, $type) = getimagesize($source_filepath);
+    $image_size = getimagesize($source_filepath);
+    if (false === $image_size)
+    {
+      return null;
+    }
+
+    list($width, $height, $type) = $image_size;
     if (IMAGETYPE_JPEG != $type)
     {
       return null;
@@ -821,12 +827,7 @@ class image_gd implements imageInterface
 
     if ($result !== false)
     {
-      imagedestroy($this->image);
       $this->image = $dest;
-    }
-    else
-    {
-      imagedestroy($dest);
     }
     return $result;
   }
@@ -839,7 +840,6 @@ class image_gd implements imageInterface
   function rotate($rotation)
   {
     $dest = imagerotate($this->image, $rotation, 0);
-    imagedestroy($this->image);
     $this->image = $dest;
     return true;
   }
@@ -865,12 +865,7 @@ class image_gd implements imageInterface
 
     if ($result !== false)
     {
-      imagedestroy($this->image);
       $this->image = $dest;
-    }
-    else
-    {
-      imagedestroy($dest);
     }
     return $result;
   }
@@ -899,7 +894,6 @@ class image_gd implements imageInterface
 		// Place the source image in the destination image
 		imagecopy($cut, $ioverlay, 0, 0, 0, 0, $ow, $oh);
 		imagecopymerge($this->image, $cut, $x, $y, 0, 0, $ow, $oh, $opacity);
-    imagedestroy($cut);
     return true;
   }
 
@@ -927,7 +921,8 @@ class image_gd implements imageInterface
 
   function destroy()
   {
-    imagedestroy($this->image);
+    // imagedestroy has no effect since PHP 8.0 and is deprecated since PHP 8.5
+    $this->image = null;
   }
 }
 

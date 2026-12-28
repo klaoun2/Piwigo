@@ -145,16 +145,7 @@ $(document).ready(() => {
   });
 
   if (openCat != -1) {
-    nodeToGo = $('.tree').tree('getNodeById', openCat);
-
-    goToNode(nodeToGo, nodeToGo);
-    if (nodeToGo.children) {
-      $(".tree").tree("openNode", nodeToGo, false);
-    }
-
-    $([document.documentElement, document.body]).animate({
-      scrollTop: $("#cat-"+openCat).offset().top - ($(window).height() / 2) + ($("#cat-"+openCat).outerHeight() / 2)
-    }, 500);
+    focusAlbumInTree(openCat);
   }
 
   // RenameAlbumPopIn
@@ -180,7 +171,7 @@ $(document).ready(() => {
         name : $(".RenameAlbumLabelUsername input").val(),
       },
       success: function (raw_data) {
-        data = jQuery.parseJSON(raw_data);
+        const data = jQuery.parseJSON(raw_data);
         const node_id = $("#cat-"+catToEdit).find('.move-cat-toogler').attr('data-id');
         const node = $('.tree').tree('getNodeById', node_id);
         node.name = $(".RenameAlbumLabelUsername input").val();
@@ -243,7 +234,7 @@ $(document).ready(() => {
         position : newAlbumPosition
       },
       success: function (raw_data) {
-        data = jQuery.parseJSON(raw_data);
+        const data = jQuery.parseJSON(raw_data);
         var parent_node = $('.tree').tree('getNodeById', newAlbumParent);
         if (parent_node && parent_node.load_on_demand && parent_node.haveChildren) {
           loadOnDemand(parent_node);
@@ -371,7 +362,7 @@ function createAlbumNode(node, li) {
         +'<a class="move-cat-add icon-add-album tiptip" title="'+ str_add_album +'" href="#" data-aid="'+node.id+'"></a>'
         +'<a class="move-cat-edit icon-pencil tiptip" title="'+ str_edit_album +'" href="admin.php?page=album-'+node.id+'"></a>'
         +'<a class="move-cat-upload icon-plus-circled tiptip" title="'+ str_add_photo +'" href="admin.php?page=photos_add&album='+node.id+'"></a>'
-        +'<a class="move-cat-see icon-eye tiptip" title="'+ str_visit_gallery +'" href="index.php?/category/'+node.id+'"></a>'
+        +'<a class="move-cat-mosaic icon-th-large tiptip" title="'+ str_mosaic_view +'" href="#album-'+node.id+'" data-id="'+node.id+'"></a>'
         +'<a data-id="'+node.id+'" class="move-cat-order icon-sort-name-up tiptip" title="'+ str_sort_order +'"></a>'
         +'<a data-id="'+node.id+'" class="move-cat-delete icon-trash tiptip" title="'+ str_delete_album +'" ></a>'
       +"</div>"
@@ -422,6 +413,7 @@ function createAlbumNode(node, li) {
   var colors = ["icon-red", "icon-blue", "icon-yellow", "icon-purple", "icon-green"];
   var colorId = Number(node.id)%5;
   cont.find("span.icon-folder-open, span.icon-sitemap").addClass(colors[colorId]).addClass("node-icon");
+  showRepresentative(cont, node.id);
 
   cont.find(".move-cat-title-container").after(
     "<div class='badge-container'>" 
@@ -446,10 +438,6 @@ function createAlbumNode(node, li) {
 
   if (!(node.nb_sub_photos)) {
     cont.find(".nb-sub-photos").hide();
-  }
-
-  if (node.has_not_access) {
-    cont.find(".move-cat-see").addClass("notClickable");
   }
 }
 
@@ -540,6 +528,11 @@ function triggerDeleteAlbum(cat_id) {
     },
     success: function (raw_data) {
       let data = JSON.parse(raw_data).result[0]
+
+      // forget what was displayed and selected for the previous album
+      $(".deleteAlbumOptions li").show();
+      $("input[name=photo_deletion_mode][value=no_delete]").prop("checked", true);
+
       if (data.nb_images_recursive == 0) {
         $(".deleteAlbumOptions").hide();
       } else {
@@ -576,17 +569,27 @@ function openDeleteAlbumPopIn(cat_to_delete) {
     $(".DeleteIconTitle span").html(delete_album_with_subs.replace("%s", () => escapeHtml(node.name)).replace("%d", getAllSubAlbumsFromNode(node, nb_sub_cats)));
   }
 
+  $(".DeleteAlbumErrors").hide();
+
   // Actually delete
   $(".DeleteAlbumSubmit").unbind("click").on("click", function () {
+    $(".DeleteAlbumErrors").hide();
+
     $.ajax({
       url: "ws.php?format=json&method=pwg.categories.delete",
       type: "POST",
+      dataType: "json",
       data: {
         category_id: cat_to_delete,
         photo_deletion_mode: $("input[name=photo_deletion_mode]:checked").val(),
         pwg_token: pwg_token,
       },
-      success: function (raw_data) {
+      success: function (data) {
+        if ('ok' != data.stat) {
+          $(".DeleteAlbumErrors").text(data.message).show();
+          return;
+        }
+
         parentOfDeletedNode = node.parent
         $('.tree').tree('removeNode', node);
 
@@ -614,7 +617,10 @@ function openDeleteAlbumPopIn(cat_to_delete) {
         closeDeleteAlbumPopIn();
       },
       error: function(message) {
+        // timeout, PHP fatal error (possibly with HTTP code 200) or anything
+        // else which is not valid JSON
         console.log(message);
+        $(".DeleteAlbumErrors").text(str_album_deletion_not_confirmed).show();
       }
     });
   })
@@ -651,6 +657,31 @@ function setSubcatsBadge(node) {
 function updateTitleBadge(new_nb_albums) {
   nb_albums = new_nb_albums;
   $(".badge-number").text(new_nb_albums);
+}
+
+/**
+ * Opens the tree down to an album, highlights it and scrolls to it. The
+ * nodes of its path must already be loaded (see load_on_demand).
+ */
+function focusAlbumInTree(id) {
+  const node = $('.tree').tree('getNodeById', id);
+  if (!node) {
+    return;
+  }
+
+  // only one highlighted album, and the animation is replayed on the same one
+  $('.tree .animateFocus').removeClass('animateFocus');
+  void $('.tree')[0].offsetWidth;
+
+  goToNode(node, node);
+  if (node.children) {
+    $('.tree').tree('openNode', node, false);
+  }
+
+  const $cat = $('#cat-' + id);
+  $([document.documentElement, document.body]).stop().animate({
+    scrollTop: $cat.offset().top - ($(window).height() / 2) + ($cat.outerHeight() / 2)
+  }, 500);
 }
 
 function goToNode(node, firstNode) {
@@ -821,7 +852,7 @@ function changeParent(node, parent, rank) {
         oldParent = node.parent
       },
       success: function (raw_data) {
-        data = jQuery.parseJSON(raw_data);
+        const data = jQuery.parseJSON(raw_data);
         if (data.stat === "ok") {
           changeRank(node, rank)
           const updated_cats = data.result.updated_cats;
@@ -855,7 +886,7 @@ function changeRank(node, rank) {
         rank : rank
       },
       success: function (raw_data) {
-        data = jQuery.parseJSON(raw_data);
+        const data = jQuery.parseJSON(raw_data);
         if (data.stat === "ok") {
           res();
         } else {
@@ -928,4 +959,64 @@ function openNodeOnDemand(node) {
       $(".RenameAlbumSubmit").data("cat_id", $(this).attr('data-id'));
     });
   }
+}
+
+/*----------------
+Representatives
+----------------*/
+
+const representative_urls = {};
+const representative_asked = {};
+let representative_queue = [];
+let representative_timer;
+
+function showRepresentative(cont, cat_id) {
+  if (!representative_urls[cat_id]) {
+    queueRepresentative(cat_id);
+    return;
+  }
+
+  cont.find(".node-icon").addClass("node-thumb").css({
+    "background-image": 'url("' + representative_urls[cat_id].replace(/"/g, "%22") + '")',
+    "background-size": "cover",
+    "background-position": "center",
+  });
+}
+
+function queueRepresentative(cat_id) {
+  if (representative_asked[cat_id]) {
+    return;
+  }
+  representative_asked[cat_id] = true;
+  representative_queue.push(cat_id);
+
+  clearTimeout(representative_timer);
+  representative_timer = setTimeout(loadRepresentatives, 50);
+}
+
+function loadRepresentatives() {
+  const cat_ids = representative_queue.splice(0, 500);
+  if (representative_queue.length) {
+    representative_timer = setTimeout(loadRepresentatives, 50);
+  }
+
+  $.ajax({
+    url: "ws.php?format=json&method=pwg.categories.getRepresentative",
+    type: "POST",
+    dataType: "json",
+    data: {
+      category_id: cat_ids,
+    },
+    success: function (response) {
+      if (response.stat != "ok") {
+        return;
+      }
+
+      response.result.representatives.forEach((representative) => {
+        representative_urls[representative.category_id] = representative.tn_url;
+        showRepresentative($("#cat-" + representative.category_id), representative.category_id);
+      });
+      $(document).trigger("representatives_loaded");
+    }
+  });
 }

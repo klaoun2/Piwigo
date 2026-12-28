@@ -358,7 +358,7 @@ if (userprefs_get_param('show_whats_new_'.$whats_new_major_version, true) and pw
 
       foreach (array_keys($user['preferences']) as $pref_param)
       {
-        if (preg_match('/^whats_new_/', $pref_param))
+        if (preg_match('/^show_whats_new_/', $pref_param) and 'show_whats_new_'.$whats_new_major_version != $pref_param)
         {
           $userprefs_params_to_delete[] = $pref_param;
         }
@@ -377,10 +377,10 @@ if (userprefs_get_param('show_whats_new_'.$whats_new_major_version, true) and pw
 $release_note_url = PHPWG_URL.'/releases/'.$whats_new_major_version.'.0.0';
 
 $whats_new_imgs = array(
-  '1' =>'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2025/11/12/20251112112645-7e309b67.png',
-  '2' =>'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2025/11/12/20251112112645-61f2fcd0.png',
-  '3' =>'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2025/11/12/20251112112646-b322153b.png',
-  // '4' =>'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2024/11/07/20241107171642-1109101f.png',
+  '1' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131138-df42d7a7.webp',
+  '2' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131139-31a12439.webp',
+  '3' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131139-f8ac68aa.webp',
+  '4' => 'https://ressources.piwigo.com/uploads/c/v/7/cv7jpz6hf8//2026/12/22/20261222131139-d6403489.webp',
 );
 
 //If last major update conf is less than a month old then display bell for whats new popin

@@ -107,7 +107,7 @@ function ws_people_getList($params, &$service)
 
   foreach ($people as $i => $person)
   {
-    $people[$i]['url'] = make_index_url(array('person' => $person));
+    $people[$i]['url'] = make_index_url(array('people' => array($person)));
     $people[$i]['photos'] = $person['counter'];
     $people[$i]['cover'] = $person['cover_image_person_id']
     ? ($covers[ $person['cover_image_person_id'] ] ?? null)
@@ -137,6 +137,14 @@ function ws_people_getList($params, &$service)
 function ws_people_getAdminList($params, &$service)
 {
   $people = ws_get_people($params);
+
+  $can_see_people = can_see_people();
+  foreach ($people['people'] as $i => $person)
+  {
+    $people['people'][$i]['url'] = ($can_see_people && 'true' == $person['is_visible'] && $person['photos'] > 0)
+      ? make_index_url(array('people' => array($person)))
+      : null;
+  }
 
   $people['total_people'] = get_total_people();
 

@@ -229,7 +229,10 @@ SELECT COUNT(*)
   $items = array();
   foreach ($people as $person)
   {
-    $cover = $covers[ $person['cover_image_person_id'] ] ?? null;
+    //$cover = $covers[ $person['cover_image_person_id'] ] ?? null;
+    $cover = $person['cover_image_person_id']
+      ? ($covers[ $person['cover_image_person_id'] ] ?? null)
+      : null;
 
     $items[] = array(
       'id' => $person['id'],
@@ -312,6 +315,7 @@ function ws_admin_global_search_pages($search, $like, $per_page, $offset, $root_
     array('path' => array(l10n('Tools'), l10n('Maintenance')), 'page' => 'maintenance'),
     array('path' => array(l10n('Tools'), l10n('Maintenance'), l10n('Environment')), 'page' => 'maintenance&tab=env'),
     array('path' => array(l10n('Tools'), l10n('Maintenance'), l10n('System Activities')), 'page' => 'maintenance&tab=sys'),
+    array('path' => array(l10n('Tools'), l10n('Maintenance'), l10n('Anomalies')), 'page' => 'maintenance&tab=anomalies'),
     array('path' => array(l10n('Tools'), l10n('Comments')), 'page' => 'comments', 'if' => $conf['activate_comments']),
     array('path' => array(l10n('Tools'), l10n('Updates')), 'page' => 'updates', 'if' => $conf['enable_core_update']),
 

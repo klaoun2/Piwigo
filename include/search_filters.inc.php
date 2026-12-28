@@ -36,6 +36,8 @@ if ('search' == $page['section'] and isset($page['search_details']))
 
   include_once(PHPWG_ROOT_PATH.'include/functions_search.inc.php');
 
+  $template->assign('SEARCH_ALLWORDS_EXTRA_FIELDS', get_search_allwords_extra_fields());
+
   $my_search = get_search_array($page['search']);
 
   $page['search_details']['forbidden'] = get_sql_condition_FandF(
@@ -71,9 +73,6 @@ if ('search' == $page['section'] and isset($page['search_details']))
   if (isset($my_search['fields']['tags']) and $display_filters['tags']['access'])
   {
     $filter_tags = array();
-
-    // TODO calling get_available_tags(), with lots of photos/albums/tags may cost time,
-    // we should reuse the result if already executed (for building the menu for example)
 
     $other_filters_items = get_items_for_filter('tags');
     if (false === $other_filters_items)

@@ -166,6 +166,7 @@ function delete_element_files($ids)
   }
 
   $new_ids = array();
+  $deleted_rows = array();
   $formats_of = array();
 
   $query = '
@@ -234,7 +235,7 @@ SELECT
 
     if ($ok)
     {
-      delete_element_derivatives($row);
+      $deleted_rows[] = $row;
       $new_ids[] = $row['id'];
     }
     else
@@ -242,6 +243,9 @@ SELECT
       break;
     }
   }
+
+  delete_derivatives_of_elements($deleted_rows);
+
   return $new_ids;
 }
 
@@ -263,6 +267,28 @@ function delete_elements($ids, $physical_deletion=false)
   {
     return 0;
   }
+
+  // Files are removed before the database rows. With many photos, PHP may be
+  // interrupted (timeout) in between, leaving photos without files. Working by
+  // blocks limits the inconsistency to the block being processed.
+  $block_size = 100;
+  if ($physical_deletion and count($ids) > $block_size)
+  {
+    $nb_deleted = 0;
+    foreach (array_chunk($ids, $block_size) as $block_ids)
+    {
+      $nb_deleted_in_block = delete_elements($block_ids, true);
+      $nb_deleted += $nb_deleted_in_block;
+
+      if ($nb_deleted_in_block < count($block_ids))
+      {
+        // a file could not be removed, no need to go further
+        break;
+      }
+    }
+    return $nb_deleted;
+  }
+
   trigger_notify('begin_delete_elements', $ids);
 
   if ($physical_deletion)
@@ -2299,43 +2325,40 @@ UPDATE '.USER_CACHE_TABLE.'
  */
 function create_table_add_character_set($query)
 {
-  defined('DB_CHARSET') or fatal_error('create_table_add_character_set DB_CHARSET undefined');
-  if ('DB_CHARSET'!='')
+  // DB_CHARSET 'utf8' from old database.inc.php is read as utf8mb4, and the
+  // collation is aligned on core tables
+  $charset_collate = " DEFAULT CHARACTER SET ".pwg_db_get_charset();
+  $collation = pwg_db_get_collation();
+  if (!empty($collation))
   {
-    if ( version_compare(pwg_get_db_version(), '4.1.0', '<') )
+    $charset_collate .= " COLLATE ".$collation;
+  }
+
+  if ( is_array($query) )
+  {
+    foreach( $query as $id=>$q)
     {
-      return $query;
-    }
-    $charset_collate = " DEFAULT CHARACTER SET ".DB_CHARSET;
-    if (DB_COLLATE!='')
-    {
-      $charset_collate .= " COLLATE ".DB_COLLATE;
-    }
-    if ( is_array($query) )
-    {
-      foreach( $query as $id=>$q)
+      $q=trim($q);
+      $q=trim($q, ';');
+      if (preg_match('/^CREATE\s+TABLE/i',$q))
       {
-        $q=trim($q);
-        $q=trim($q, ';');
-        if (preg_match('/^CREATE\s+TABLE/i',$q))
-        {
-          $q.=$charset_collate;
-        }
-        $q .= ';';
-        $query[$id] = $q;
+        $q.=$charset_collate;
       }
-    }
-    else
-    {
-      $query=trim($query);
-      $query=trim($query, ';');
-      if (preg_match('/^CREATE\s+TABLE/i',$query))
-      {
-        $query.=$charset_collate;
-      }
-      $query .= ';';
+      $q .= ';';
+      $query[$id] = $q;
     }
   }
+  else
+  {
+    $query=trim($query);
+    $query=trim($query, ';');
+    if (preg_match('/^CREATE\s+TABLE/i',$query))
+    {
+      $query.=$charset_collate;
+    }
+    $query .= ';';
+  }
+
   return $query;
 }
 
@@ -2524,7 +2547,6 @@ function fetchRemote($src, &$dest, $get_data=array(), $post_data=array(), $user_
     $content = @curl_exec($ch);
     $header_length = @curl_getinfo($ch, CURLINFO_HEADER_SIZE);
     $status = @curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    @curl_close($ch);
     if ($content !== false and $status >= 200 and $status < 400)
     {
       if (preg_match('/Location:\s+?(.+)/', substr($content, 0, $header_length), $m))
@@ -2557,6 +2579,14 @@ function fetchRemote($src, &$dest, $get_data=array(), $post_data=array(), $user_
       is_resource($dest) ? @fwrite($dest, $content) : $dest = $content;
       return true;
     }
+  }
+
+  // the fsockopen method below is not encrypted: never use it for an HTTPS URL.
+  // If the previous methods have failed, it may precisely be because of an
+  // invalid certificate.
+  if (0 === stripos($src, 'https://'))
+  {
+    return false;
   }
 
   // Try fsockopen to read remote file
@@ -3141,30 +3171,68 @@ function clear_derivative_cache_rec($path, $pattern)
  */
 function delete_element_derivatives($infos, $type='all')
 {
-  $path = $infos['path'];
-  if (!empty($infos['representative_ext']))
+  delete_derivatives_of_elements(array($infos), $type);
+}
+
+/**
+ * Deletes derivatives of several elements. Each derivatives directory is read
+ * only once, whatever the number of elements it contains.
+ *
+ * @param array $elements each element has keys 'path' and 'representative_ext'
+ * @param string $type 'all' or a derivative type, such as IMG_MEDIUM
+ */
+function delete_derivatives_of_elements($elements, $type='all')
+{
+  // list the source filenames, grouped by directory
+  $filenames_in = array();
+
+  foreach ($elements as $element)
   {
-    $path = original_to_representative( $path, $infos['representative_ext']);
-  }
-  if (substr_compare($path, '../', 0, 3)==0)
-  {
-    $path = substr($path, 3);
-  }
-  $dot = strrpos($path, '.');
-  if ($type=='all')
-  {
-    $pattern = '-*';
-  }
-  else
-  {
-    $pattern = '-'.derivative_to_url($type).'*';
-  }
-  $path = substr_replace($path, $pattern, $dot, 0);
-  if ( ($glob=glob(PHPWG_ROOT_PATH.PWG_DERIVATIVE_DIR.$path)) !== false)
-  {
-    foreach( $glob as $file)
+    $path = $element['path'];
+    if (!empty($element['representative_ext']))
     {
-      @unlink($file);
+      $path = original_to_representative($path, $element['representative_ext']);
+    }
+    if (0 === strpos($path, '../'))
+    {
+      $path = substr($path, 3);
+    }
+
+    $filenames_in[ dirname($path) ][ basename($path) ] = true;
+  }
+
+  // "photo-me.jpg" is the medium size of "photo.jpg"
+  $prefix = '-'.('all' == $type ? '' : derivative_to_url($type));
+
+  foreach ($filenames_in as $dir => $filenames)
+  {
+    $derivatives_dir = PHPWG_ROOT_PATH.PWG_DERIVATIVE_DIR.$dir;
+    if (!is_dir($derivatives_dir) or false === ($handle = opendir($derivatives_dir)))
+    {
+      continue;
+    }
+
+    $files_to_delete = array();
+    while (false !== ($file = readdir($handle)))
+    {
+      $dash = strrpos($file, '-');
+      $dot = strrpos($file, '.');
+      if (false === $dash or false === $dot or $dot < $dash)
+      {
+        continue;
+      }
+
+      $source_filename = substr($file, 0, $dash).substr($file, $dot);
+      if (isset($filenames[$source_filename]) and $dash === strpos($file, $prefix, $dash))
+      {
+        $files_to_delete[] = $file;
+      }
+    }
+    closedir($handle);
+
+    foreach ($files_to_delete as $file)
+    {
+      @unlink($derivatives_dir.'/'.$file);
     }
   }
 }
@@ -3699,6 +3767,10 @@ function check_authorized_file_extension_mime_types()
 
   $authorized_file_extensions = $conf['upload_form_all_types'] ? $conf['file_ext'] : $conf['picture_ext'];
 
+  // the upload lowercases the extension before checking the MIME type (see
+  // pwg_check_real_extension) so "MP4" added by a plugin is covered by "mp4"
+  $authorized_file_extensions = array_unique(array_map('strtolower', $authorized_file_extensions));
+
   foreach ($authorized_file_extensions as $ext)
   {
     if (!isset($conf['mime_types_for_ext'][$ext]))
@@ -3946,4 +4018,27 @@ SELECT
   }
 
   return $candidate;
+}
+
+/**
+ * Removes PHP files from opcache, to be called right after a zip extraction.
+ *
+ * @since 17
+ * @param array $extracted_files as returned by PclZip::extract
+ */
+function invalidate_opcache_files($extracted_files)
+{
+  if (!function_exists('opcache_invalidate'))
+  {
+    return;
+  }
+
+  foreach ($extracted_files as $file)
+  {
+    if (preg_match('/\.php$/', $file['filename']))
+    {
+      // "@" because a warning is raised for each file if opcache.restrict_api is set
+      @opcache_invalidate($file['filename'], true);
+    }
+  }
 }

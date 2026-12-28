@@ -82,7 +82,7 @@ $conf['mime_types_for_ext'] = array(
   'jpeg'  => ['image/jpeg'],
   'jpg'   => ['image/jpeg'],
   'm4a'   => ['audio/mp4', 'audio/x-m4a'],
-  'm4v'   => ['video/x-m4v'],
+  'm4v'   => ['video/x-m4v', 'video/mp4'],
   'mkv'   => ['video/x-matroska'],
   'mov'   => ['video/quicktime'],
   'mp3'   => ['audio/mpeg'],
@@ -91,7 +91,7 @@ $conf['mime_types_for_ext'] = array(
   'mpg'   => ['video/mpeg'],
   'nef'   => ['image/x-nikon-nef'],
   'odt'   => ['application/vnd.oasis.opendocument.text'],
-  'ogg'   => ['audio/ogg', 'application/ogg'],
+  'ogg'   => ['audio/ogg', 'video/ogg', 'application/ogg'],
   'ogv'   => ['video/ogg'],
   'pdf'   => ['application/pdf'],
   'png'   => ['image/png'],
@@ -99,7 +99,7 @@ $conf['mime_types_for_ext'] = array(
   'pptx'  => ['application/vnd.openxmlformats-officedocument.presentationml.presentation'],
   'psd'   => ['image/vnd.adobe.photoshop'],
   'rar'   => ['application/x-rar-compressed', 'application/vnd.rar'],
-  'strm'  => ['application/x-ms-wmp'],
+  'strm'  => ['text/plain', 'application/x-ms-wmp'],
   'svg'   => ['image/svg', 'image/svg+xml'],
   'tif'   => ['image/tiff'],
   'tiff'  => ['image/tiff'],
@@ -579,6 +579,15 @@ $conf['debug_mail'] = false;
 // die_on_sql_error: if an SQL query fails, should everything stop?
 $conf['die_on_sql_error'] = true;
 
+// db_dedicated_to_piwigo: is the database used only by Piwigo (core,
+// plugins, themes)? Without table prefix ($prefixeTable), Piwigo cannot
+// tell its plugin tables from the tables of another application in the
+// same database. When true, database-wide changes (conversion of every
+// table to InnoDB/utf8mb4 in Piwigo 17, default charset of the database)
+// apply to all tables. When false, only core tables and tables with the
+// Piwigo prefix are changed.
+$conf['db_dedicated_to_piwigo'] = false;
+
 // if true, some language strings are replaced during template compilation
 // (instead of template output). this results in better performance. however
 // any change in the language file will not be propagated until you purge
@@ -792,6 +801,13 @@ $conf['tags_default_display_mode'] = 'cloud';
 
 // tag_letters_column_number: how many columns to display tags by letter
 $conf['tag_letters_column_number'] = 4;
+
+// people_per_page: number of people displayed per page in the gallery
+$conf['people_per_page'] = 60;
+
+// related_people_items_number: number of related people to show on the
+// page of a person. Only the most represented people will be shown
+$conf['related_people_items_number'] = 20;
 
 // +-----------------------------------------------------------------------+
 // | Related albums                                                        |
@@ -1064,11 +1080,13 @@ $conf['tiff_representative_ext'] = 'png';
 $conf['upload_form_all_types'] = false;
 
 // Size of chunks, in kilobytes. Fast connections will have better
-// performances with high values, such as 5000. Must be smaller than the PHP
-// setting upload_max_filesize (2M by default). Each chunk is a request, and
-// each request reads the upload buffer directory: bigger chunks mean much
-// less work for the server on large files.
-$conf['upload_form_chunk_size'] = 2000;
+// performances with high values, such as 5000. Each chunk is one HTTP
+// request, so it must fit within every limit on the way: nginx
+// client_max_body_size (1m by default), PHP upload_max_filesize (2M by
+// default) and post_max_size (8M by default). Each request reads the upload
+// buffer directory: bigger chunks mean much less work for the server on large
+// files, so raise this value if your web server allows it.
+$conf['upload_form_chunk_size'] = 900;
 
 // Maximum size for a file in the upload form, in megabytes.
 $conf['upload_form_max_file_size'] = 1000;

@@ -900,9 +900,10 @@ SELECT i.id
  *
  * @param int[] $person_ids restrict to these people
  * @param string $search restrict to the names containing this text
+ * @param bool $order_by_counter people with the most images first
  * @return array
  */
-function get_available_people(array $person_ids = array(), string $search = '')
+function get_available_people(array $person_ids = array(), string $search = '', bool $order_by_counter = false)
 {
   $query = '
 SELECT p.id, p.name, p.url_name, p.cover_image_person_id, COUNT(DISTINCT ip.image_id) AS counter
@@ -933,7 +934,44 @@ SELECT p.id, p.name, p.url_name, p.cover_image_person_id, COUNT(DISTINCT ip.imag
 
   $query.= '
   GROUP BY p.id
-  ORDER BY p.name
+  ORDER BY '.($order_by_counter ? 'counter DESC, ' : '').'p.name
+;';
+
+  return query2array($query);
+}
+
+/**
+ * Visible people on the given images, the most represented first.
+ *
+ * @param int[] $items
+ * @param int $max_people
+ * @param int[] $excluded_person_ids
+ * @return array [id, name, url_name, counter]
+ */
+function get_common_people(array $items, int $max_people, array $excluded_person_ids = array())
+{
+  if (empty($items))
+  {
+    return array();
+  }
+
+  $query = '
+SELECT p.id, p.name, p.url_name, COUNT(DISTINCT ip.image_id) AS counter
+  FROM '.IMAGE_PERSON_TABLE.' AS ip
+    INNER JOIN '.PERSONS_TABLE.' AS p ON p.id = ip.person_id
+  WHERE ip.image_id IN ('.implode(',', $items).')
+    AND p.is_visible = \'true\'';
+
+  if (!empty($excluded_person_ids))
+  {
+    $query.= '
+    AND p.id NOT IN ('.implode(',', $excluded_person_ids).')';
+  }
+
+  $query.= '
+  GROUP BY p.id
+  ORDER BY counter DESC, p.name
+  LIMIT '.$max_people.'
 ;';
 
   return query2array($query);

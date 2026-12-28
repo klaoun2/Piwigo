@@ -978,7 +978,14 @@ function need_resize($image_filepath, $max_width, $max_height)
 
 function pwg_image_infos($path)
 {
-  list($width, $height) = getimagesize($path);
+  $width = null;
+  $height = null;
+
+  $image_size = getimagesize($path);
+  if (false !== $image_size)
+  {
+    list($width, $height) = $image_size;
+  }
   $filesize = floor(filesize($path)/1024);
 
   return array(
@@ -994,7 +1001,7 @@ function pwg_check_real_extension($source_filepath, $original_filename, $die_on_
 
   $finfo = finfo_open(FILEINFO_MIME_TYPE);
   $finfo_type = finfo_file($finfo, $source_filepath);
-  finfo_close($finfo);
+  unset($finfo);
 
   $original_extension = strtolower(get_extension($original_filename));
 

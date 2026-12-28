@@ -6,9 +6,10 @@
 <html lang="{$lang_info.code}" dir="{$lang_info.direction}">
 <head>
 {if $SHOW_MOBILE_APP_BANNER}
-<meta name="apple-itunes-app" content="app-id=472225196">
+<meta name="apple-itunes-app" content="app-id=472225196, app-argument={$APP_ARGUMENT|escape}">
 {/if}
 <meta charset="{$CONTENT_ENCODING}">
+<meta name="referrer" content="same-origin">
 <title>{$GALLERY_TITLE} :: {$PAGE_TITLE}</title>
 <link rel="icon" type="image/svg+xml" href="{$ROOT_URL}{$themeconf.icon_dir}/piwigo.org-icon 1.svg">
 <link rel="stylesheet" type="text/css" href="{$ROOT_URL}admin/themes/default/fonts/open-sans/open-sans.css">

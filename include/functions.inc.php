@@ -1671,10 +1671,15 @@ function conf_get_param($param, $default_value=null)
  * @since 2.7
  *
  * @param array|string $value
- * @return array
+ * @return array|false false if the string is empty or invalid
  */
 function safe_unserialize($value)
 {
+  if ('' === $value)
+  {
+    // same result as unserialize, without the warning raised by PHP 8.6
+    return false;
+  }
   if (is_string($value))
   {
     return unserialize($value);
@@ -2651,6 +2656,7 @@ function send_piwigo_infos()
       'php_datetime' => date("Y-m-d H:i:s"),
       'db_datetime' => $db_current_date,
       'graphics_library' => get_graphics_library(),
+      'sodium' => extension_loaded('sodium') ? 'yes' : 'no',
     ),
     'general_stats' => get_pwg_general_statitics(),
   );
@@ -2726,7 +2732,7 @@ SELECT
   // $conf['pem_plugins_category'] = 12;
   // $conf['pem_themes_category'] = 10;
   $url = PEM_URL . '/api/get_extension_list.php';
-  if (fetchRemote($url, $result) and $pem_extensions = @unserialize($result))
+  if (fetchRemote($url, $result) and $pem_extensions = @unserialize($result, array('allowed_classes' => false)))
   {
     $official_exts = array();
     foreach ($pem_extensions as $eid => $ext)

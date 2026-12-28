@@ -18,6 +18,15 @@
  */
 function ws_add_image_category_relations($image_id, $categories_string, $replace_mode=false)
 {
+  // since Piwigo 17, $image_id can also be a list of image ids: the same
+  // albums are associated to all of them, with grouped queries. The result
+  // is the same as calling this function image by image.
+  $image_ids = is_array($image_id) ? array_values(array_unique($image_id)) : array($image_id);
+  if (0 == count($image_ids))
+  {
+    return true;
+  }
+
   // let's add links between the image and the categories
   //
   // $params['categories'] should look like 123,12;456,auto;789 which means:
@@ -34,7 +43,7 @@ function ws_add_image_category_relations($image_id, $categories_string, $replace
       $query = '
 DELETE
   FROM '.IMAGE_CATEGORY_TABLE.'
-  WHERE image_id = '.$image_id.'
+  WHERE image_id IN ('.implode(',', $image_ids).')
 ;';
       pwg_query($query);
       update_category([]);
@@ -73,7 +82,7 @@ DELETE
       $query = '
 DELETE
   FROM '.IMAGE_CATEGORY_TABLE.'
-  WHERE image_id = '.$image_id.'
+  WHERE image_id IN ('.implode(',', $image_ids).')
 ;';
       pwg_query($query);
       update_category([]);
@@ -96,45 +105,72 @@ SELECT id
       );
   }
 
-  $to_update_cat_ids = array();
-
-  // in case of replace mode, we first check the existing associations
+  // existing associations of each image
   $query = '
-SELECT category_id
+SELECT
+    image_id,
+    category_id
   FROM '.IMAGE_CATEGORY_TABLE.'
-  WHERE image_id = '.$image_id.'
+  WHERE image_id IN ('.implode(',', $image_ids).')
 ;';
-  $existing_cat_ids = query2array($query, null, 'category_id');
+  $existing_cat_ids_of = array();
+  foreach (query2array($query) as $row)
+  {
+    $existing_cat_ids_of[ $row['image_id'] ][] = $row['category_id'];
+  }
 
   if ($replace_mode)
   {
-    $to_remove_cat_ids = array_diff($existing_cat_ids, $cat_ids);
+    $to_remove_cat_ids = array();
+    foreach ($image_ids as $id)
+    {
+      $existing_cat_ids = isset($existing_cat_ids_of[$id]) ? $existing_cat_ids_of[$id] : array();
+      $to_remove_cat_ids = array_merge($to_remove_cat_ids, array_diff($existing_cat_ids, $cat_ids));
+    }
+    $to_remove_cat_ids = array_values(array_unique($to_remove_cat_ids));
+
     if (count($to_remove_cat_ids) > 0)
     {
       $query = '
 DELETE
   FROM '.IMAGE_CATEGORY_TABLE.'
-  WHERE image_id = '.$image_id.'
+  WHERE image_id IN ('.implode(',', $image_ids).')
     AND category_id IN ('.implode(', ', $to_remove_cat_ids).')
+    AND category_id NOT IN ('.implode(', ', $cat_ids).')
 ;';
       pwg_query($query);
       update_category($to_remove_cat_ids);
     }
   }
 
-  $new_cat_ids = array_diff($cat_ids, $existing_cat_ids);
-  if (count($new_cat_ids) == 0)
+  // new associations, image by image
+  $new_cat_ids_of = array();
+  $all_new_cat_ids = array();
+  foreach ($image_ids as $id)
+  {
+    $existing_cat_ids = isset($existing_cat_ids_of[$id]) ? $existing_cat_ids_of[$id] : array();
+    $new_cat_ids = array_diff($cat_ids, $existing_cat_ids);
+    if (count($new_cat_ids) > 0)
+    {
+      $new_cat_ids_of[$id] = $new_cat_ids;
+      $all_new_cat_ids = array_merge($all_new_cat_ids, $new_cat_ids);
+    }
+  }
+  $all_new_cat_ids = array_values(array_unique($all_new_cat_ids));
+
+  if (count($all_new_cat_ids) == 0)
   {
     return true;
   }
 
+  $current_rank_of = array();
   if ($search_current_ranks)
   {
     $query = '
 SELECT category_id, MAX(`rank`) AS max_rank
   FROM '.IMAGE_CATEGORY_TABLE.'
   WHERE `rank` IS NOT NULL
-    AND category_id IN ('.implode(',', $new_cat_ids).')
+    AND category_id IN ('.implode(',', $all_new_cat_ids).')
   GROUP BY category_id
 ;';
     $current_rank_of = query2array(
@@ -142,30 +178,33 @@ SELECT category_id, MAX(`rank`) AS max_rank
       'category_id',
       'max_rank'
       );
-
-    foreach ($new_cat_ids as $cat_id)
-    {
-      if (!isset($current_rank_of[$cat_id]))
-      {
-        $current_rank_of[$cat_id] = 0;
-      }
-
-      if ('auto' == $rank_on_category[$cat_id])
-      {
-        $rank_on_category[$cat_id] = $current_rank_of[$cat_id] + 1;
-      }
-    }
   }
 
   $inserts = array();
 
-  foreach ($new_cat_ids as $cat_id)
+  foreach ($new_cat_ids_of as $id => $new_cat_ids)
   {
-    $inserts[] = array(
-      'image_id' => $image_id,
-      'category_id' => $cat_id,
-      'rank' => $rank_on_category[$cat_id],
-      );
+    foreach ($new_cat_ids as $cat_id)
+    {
+      $rank = $rank_on_category[$cat_id];
+
+      if ('auto' == $rank)
+      {
+        // automatic ranks follow each other, image after image
+        if (!isset($current_rank_of[$cat_id]))
+        {
+          $current_rank_of[$cat_id] = 0;
+        }
+        $current_rank_of[$cat_id]++;
+        $rank = $current_rank_of[$cat_id];
+      }
+
+      $inserts[] = array(
+        'image_id' => $id,
+        'category_id' => $cat_id,
+        'rank' => $rank,
+        );
+    }
   }
 
   mass_inserts(
@@ -175,7 +214,7 @@ SELECT category_id, MAX(`rank`) AS max_rank
     );
 
   include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
-  update_category($new_cat_ids);
+  update_category($all_new_cat_ids);
   return true;
 }
 
@@ -614,6 +653,86 @@ SELECT id, date, author, content
 
 /**
  * API method
+ * Returns information about an image, without permission check (admin only)
+ * @param mixed[] $params
+ *    @option int image_id
+ */
+function ws_images_getAdminInfo($params, $service)
+{
+  if (!is_admin())
+  {
+    return new PwgError(401, 'Access denied');
+  }
+
+  // no permission filter on purpose: admins must see pending/private photos
+  $query = '
+SELECT *
+  FROM '. IMAGES_TABLE .'
+  WHERE id = '. $params['image_id'] .'
+;';
+  $rows = query2array($query);
+  if (0 == count($rows))
+  {
+    return new PwgError(404, 'image_id not found');
+  }
+  $row = $rows[0];
+
+  $image = array(
+    'id' => (int)$row['id'],
+    'file' => $row['file'],
+    'name' => strip_tags(trigger_change('render_element_name', $row['name'], __FUNCTION__) ?? ''),
+    'name_raw' => $row['name'],
+    'author' => $row['author'],
+    'comment' => trigger_change('render_element_description', $row['comment'], __FUNCTION__),
+    'comment_raw' => $row['comment'],
+    'width' => (int)$row['width'],
+    'height' => (int)$row['height'],
+    'filesize' => (int)$row['filesize'],
+    'level' => (int)$row['level'],
+    'date_creation' => $row['date_creation'],
+    'date_available' => $row['date_available'],
+    );
+  $image = array_merge($image, ws_std_get_urls($row));
+
+  // all related albums, including those forbidden to the current admin
+  $query = '
+SELECT
+    c.id,
+    c.name,
+    c.global_rank
+  FROM '. IMAGE_CATEGORY_TABLE .' AS ic
+    INNER JOIN '. CATEGORIES_TABLE .' AS c ON c.id = ic.category_id
+  WHERE ic.image_id = '. $image['id'] .'
+;';
+  $categories = query2array($query);
+  usort($categories, 'global_rank_compare');
+
+  $related_categories = array();
+  foreach ($categories as $category)
+  {
+    $related_categories[] = array(
+      'id' => (int)$category['id'],
+      'name' => strip_tags(trigger_change('render_category_name', $category['name'], __FUNCTION__) ?? ''),
+      );
+  }
+
+  $related_tags = array();
+  foreach (get_common_tags(array($image['id']), -1) as $tag)
+  {
+    $related_tags[] = array(
+      'id' => (int)$tag['id'],
+      'name' => $tag['name'],
+      );
+  }
+
+  $image['categories'] = new PwgNamedArray($related_categories, 'category', array('id'));
+  $image['tags'] = new PwgNamedArray($related_tags, 'tag', array('id'));
+
+  return $image;
+}
+
+/**
+ * API method
  * Rates an image
  * @param mixed[] $params
  *    @option int image_id
@@ -697,34 +816,23 @@ SELECT *
   FROM '. IMAGES_TABLE .'
   WHERE id IN ('. implode(',', $image_ids) .')
 ;';
-    $result = pwg_query($query);
-    $image_ids = array_flip($image_ids);
-    $favorite_ids = get_user_favorites();
+    $row_of = query2array($query, 'id');
 
-    while ($row = pwg_db_fetch_assoc($result))
+    // keep the order of the search result
+    $rows = array();
+    foreach ($image_ids as $image_id)
     {
-      $image = array();
-      $image['is_favorite'] = isset($favorite_ids[ $row['id'] ]);
-      foreach (array('id', 'width', 'height', 'hit') as $k)
+      if (isset($row_of[$image_id]))
       {
-        if (isset($row[$k]))
-        {
-          $image[$k] = (int)$row[$k];
-        }
+        $rows[] = $row_of[$image_id];
       }
-      foreach (array('file', 'name', 'comment', 'date_creation', 'date_available') as $k)
-      {
-        $image[$k] = $row[$k];
-      }
-
-      $image['name'] = strip_tags(trigger_change('render_element_name', $image['name'], __FUNCTION__) ?? '');
-      $image['comment'] = trigger_change('render_element_description', $image['comment'], __FUNCTION__);
-
-      $image = array_merge($image, ws_std_get_urls($row));
-      $images[ $image_ids[ $image['id'] ] ] = $image;
     }
-    ksort($images, SORT_NUMERIC);
-    $images = array_values($images);
+
+    $images = ws_std_build_images(
+      $rows,
+      ws_std_parse_image_display($params['display'], ws_std_get_image_basics_fields()),
+      __FUNCTION__
+      );
   }
 
   return array (
@@ -736,6 +844,74 @@ SELECT *
         'total_count' => count($search_result['items']),
         )
       ),
+    'images' => new PwgNamedArray(
+      $images,
+      'image',
+      ws_std_get_image_xml_attributes()
+      )
+    );
+}
+
+/**
+ * API method
+ * Returns elements for a list of image ids, in the same order. Images that
+ * don't exist or that the user is not allowed to see are left out.
+ *
+ * @since 17
+ * @param mixed[] $params
+ *    @option int[] image_id
+ *    @option string display
+ */
+function ws_images_getList($params, $service)
+{
+  global $conf;
+
+  $image_ids = array_values(array_unique($params['image_id']));
+
+  if ($conf['ws_max_images_per_page'] < count($image_ids))
+  {
+    return new PwgError(WS_ERR_INVALID_PARAM, 'Too many image ids, the maximum is '.$conf['ws_max_images_per_page']);
+  }
+
+  $images = array();
+
+  if (0 < count($image_ids))
+  {
+    $query = '
+SELECT i.*
+  FROM '. IMAGES_TABLE .' AS i
+    INNER JOIN '. IMAGE_CATEGORY_TABLE .' AS ic ON ic.image_id = i.id
+  WHERE i.id IN ('. implode(',', $image_ids) .')
+    AND '. get_sql_condition_FandF(
+      array(
+        'forbidden_categories' => 'ic.category_id',
+        'visible_images' => 'i.id',
+        ),
+      null,
+      true
+      ) .'
+  GROUP BY i.id
+;';
+    $row_of = query2array($query, 'id');
+
+    // keep the order of the requested ids
+    $rows = array();
+    foreach ($image_ids as $image_id)
+    {
+      if (isset($row_of[$image_id]))
+      {
+        $rows[] = $row_of[$image_id];
+      }
+    }
+
+    $images = ws_std_build_images(
+      $rows,
+      ws_std_parse_image_display($params['display'], ws_std_get_image_basics_fields()),
+      __FUNCTION__
+      );
+  }
+
+  return array(
     'images' => new PwgNamedArray(
       $images,
       'image',
@@ -788,7 +964,7 @@ function ws_images_filteredSearch_create($params, $service)
     }
     $search['fields']['allwords']['mode'] = $params['allwords_mode'];
 
-    $allwords_fields_available = array('name', 'comment', 'file', 'author', 'tags', 'cat-title', 'cat-desc');
+    $allwords_fields_available = get_search_allwords_fields();
     if (!isset($params['allwords_fields']))
     {
       $params['allwords_fields'] = $allwords_fields_available;
@@ -2690,22 +2866,15 @@ function ws_images_setInfo($params, $service)
 
   include_once(PHPWG_ROOT_PATH.'admin/include/functions.php');
 
-  $query='
-SELECT *
-  FROM '. IMAGES_TABLE .'
-  WHERE id = '. $params['image_id'] .'
-;';
-  $result = pwg_query($query);
+  // since Piwigo 17, several images can be changed at once, with the same
+  // values for all of them (as the global mode of the batch manager)
+  $image_ids = array_values(array_unique($params['image_id']));
+  $is_multiple = (1 < count($image_ids));
 
-  if (pwg_db_num_rows($result) == 0)
+  if ($is_multiple and isset($params['file']))
   {
-    return new PwgError(404, 'image_id not found');
+    return new PwgError(WS_ERR_INVALID_PARAM, 'file cannot be set on several images at once');
   }
-
-  $image_row = pwg_db_fetch_assoc($result);
-
-  // database registration
-  $update = array();
 
   $info_columns = array(
     'name',
@@ -2715,27 +2884,42 @@ SELECT *
     'date_creation',
     );
 
-  foreach ($info_columns as $key)
+  $has_coordinates = (isset($params['latitude']) or isset($params['longitude']));
+
+  // check parameters before changing anything, so that a call never changes
+  // some images and then fails
+  if ($has_coordinates)
+  {
+    // one coordinate without the other is meaningless. Both can be empty, to
+    // remove the coordinates.
+    if (
+      !isset($params['latitude']) or !isset($params['longitude'])
+      or ('' === $params['latitude']) != ('' === $params['longitude'])
+      )
+    {
+      return new PwgError(WS_ERR_INVALID_PARAM, 'latitude and longitude must be given together');
+    }
+
+    foreach (array('latitude' => 90, 'longitude' => 180) as $key => $max)
+    {
+      if ('' !== $params[$key])
+      {
+        if (abs($params[$key]) > $max)
+        {
+          return new PwgError(WS_ERR_INVALID_PARAM, $key.' must be between -'.$max.' and '.$max);
+        }
+
+        // as a string, because mass_updates() may consider float 0 as empty
+        $params[$key] = sprintf('%.6F', $params[$key]);
+      }
+    }
+  }
+
+  foreach (array_merge($info_columns, array('latitude', 'longitude')) as $key)
   {
     if (isset($params[$key]))
     {
-      if (!$conf['allow_html_descriptions'] or !isset($params['pwg_token']))
-      {
-        $params[$key] = strip_tags($params[$key], '<b><strong><em><i>');
-      }
-
-      if ('fill_if_empty' == $params['single_value_mode'])
-      {
-        if (empty($image_row[$key]))
-        {
-          $update[$key] = $params[$key];
-        }
-      }
-      elseif ('replace' == $params['single_value_mode'])
-      {
-        $update[$key] = $params[$key];
-      }
-      else
+      if (!in_array($params['single_value_mode'], array('fill_if_empty', 'replace')))
       {
         return new PwgError(500,
           '[ws_images_setInfo]'
@@ -2743,43 +2927,165 @@ SELECT *
           .', possible values are {fill_if_empty, replace}.'
           );
       }
+
+      if (!$conf['allow_html_descriptions'] or !isset($params['pwg_token']))
+      {
+        $params[$key] = strip_tags($params[$key], '<b><strong><em><i>');
+      }
     }
   }
 
-  if (isset($params['file']))
+  if (isset($params['tag_ids']) and !in_array($params['multiple_value_mode'], array('replace', 'append')))
   {
-    if (!empty($image_row['storage_category_id']))
-    {
-      return new PwgError(500,
-        '[ws_images_setInfo] updating "file" is forbidden on photos added by synchronization'
-        );
-    }
-
-    // prevent XSS, remove HTML tags
-    $update['file'] = strip_tags($params['file']);
-    if (empty($update['file']))
-    {
-      unset($update['file']);
-    }
-  }
-
-  if (count(array_keys($update)) > 0)
-  {
-    $update['id'] = $params['image_id'];
-
-    single_update(
-      IMAGES_TABLE,
-      $update,
-      array('id' => $update['id'])
+    return new PwgError(500,
+      '[ws_images_setInfo]'
+      .' invalid parameter multiple_value_mode "'.$params['multiple_value_mode'].'"'
+      .', possible values are {replace, append}.'
       );
+  }
 
-    pwg_activity('photo', $update['id'], 'edit');
+  if (isset($_REQUEST['tag_list']) and isset($params['tag_ids']))
+  {
+    return new PwgError(WS_ERR_INVALID_PARAM, 'Do not use tag_list and tag_ids at the same time.');
+  }
+
+  // all or nothing: check every image exists before changing anything
+  $query = '
+SELECT *
+  FROM '. IMAGES_TABLE .'
+  WHERE id IN ('. implode(',', $image_ids) .')
+;';
+  $image_rows = query2array($query, 'id');
+
+  $missing_ids = array_diff($image_ids, array_keys($image_rows));
+  if (0 < count($missing_ids))
+  {
+    if (!$is_multiple)
+    {
+      // historical message, for backward compatibility
+      return new PwgError(404, 'image_id not found');
+    }
+
+    return new PwgError(404, 'image_id not found: '.implode(',', $missing_ids));
+  }
+
+  // check albums before changing anything. An unknown album used to be
+  // silently ignored, with an "ok" answer.
+  if (isset($params['categories']))
+  {
+    $cat_ids = array();
+    foreach (explode(';', $params['categories']) as $token)
+    {
+      @list($cat_id) = explode(',', $token);
+      if (preg_match('/^\d+$/', $cat_id))
+      {
+        $cat_ids[] = $cat_id;
+      }
+    }
+    $cat_ids = array_unique($cat_ids);
+
+    if (0 < count($cat_ids))
+    {
+      $query = '
+SELECT id
+  FROM '. CATEGORIES_TABLE .'
+  WHERE id IN ('. implode(',', $cat_ids) .')
+;';
+      $unknown_cat_ids = array_diff($cat_ids, query2array($query, null, 'id'));
+
+      if (0 < count($unknown_cat_ids))
+      {
+        return new PwgError(404, 'categories not found: '.implode(',', $unknown_cat_ids));
+      }
+    }
+  }
+
+  if (isset($params['file']) and !empty($image_rows[ $image_ids[0] ]['storage_category_id']))
+  {
+    return new PwgError(500,
+      '[ws_images_setInfo] updating "file" is forbidden on photos added by synchronization'
+      );
+  }
+
+  // database registration. With fill_if_empty, the columns to update depend
+  // on the image, so images are grouped by list of updated columns, with one
+  // mass_updates() per group (a single group with replace).
+  $updates_of_columns = array();
+  $edited_image_ids = array();
+
+  foreach ($image_ids as $image_id)
+  {
+    $image_row = $image_rows[$image_id];
+    $update = array();
+
+    foreach ($info_columns as $key)
+    {
+      if (isset($params[$key]))
+      {
+        // fill_if_empty is evaluated image by image
+        if ('replace' == $params['single_value_mode'] or empty($image_row[$key]))
+        {
+          $update[$key] = $params[$key];
+        }
+      }
+    }
+
+    if ($has_coordinates)
+    {
+      // latitude and longitude are changed together. No use of empty(), because
+      // 0 is a valid coordinate.
+      if (
+        'replace' == $params['single_value_mode']
+        or !isset($image_row['latitude'])
+        or !isset($image_row['longitude'])
+        )
+      {
+        $update['latitude'] = $params['latitude'];
+        $update['longitude'] = $params['longitude'];
+      }
+    }
+
+    if (isset($params['file']))
+    {
+      // prevent XSS, remove HTML tags
+      $file = strip_tags($params['file']);
+      if (!empty($file))
+      {
+        $update['file'] = $file;
+      }
+    }
+
+    if (count(array_keys($update)) > 0)
+    {
+      $columns_key = implode(',', array_keys($update));
+      $update['id'] = $image_id;
+      $updates_of_columns[$columns_key][] = $update;
+
+      $edited_image_ids[] = $image_id;
+    }
+  }
+
+  foreach ($updates_of_columns as $columns_key => $updates)
+  {
+    mass_updates(
+      IMAGES_TABLE,
+      array(
+        'primary' => array('id'),
+        'update' => explode(',', $columns_key),
+        ),
+      $updates
+      );
+  }
+
+  if (count($edited_image_ids) > 0)
+  {
+    pwg_activity('photo', $edited_image_ids, 'edit');
   }
 
   if (isset($params['categories']))
   {
     ws_add_image_category_relations(
-      $params['image_id'],
+      $image_ids,
       $params['categories'],
       ('replace' == $params['multiple_value_mode'] ? true : false)
       );
@@ -2802,38 +3108,19 @@ SELECT *
 
     if ('replace' == $params['multiple_value_mode'])
     {
-      set_tags(
-        $tag_ids,
-        $params['image_id']
-        );
-    }
-    elseif ('append' == $params['multiple_value_mode'])
-    {
-      add_tags(
-        $tag_ids,
-        array($params['image_id'])
-        );
+      set_tags_of(array_fill_keys($image_ids, $tag_ids));
     }
     else
     {
-      return new PwgError(500,
-        '[ws_images_setInfo]'
-        .' invalid parameter multiple_value_mode "'.$params['multiple_value_mode'].'"'
-        .', possible values are {replace, append}.'
-        );
+      add_tags($tag_ids, $image_ids);
     }
   }
- 
-  // Temporary use of the batch manager's unit mode, 
-  // not to be used by an external application, 
+
+  // Temporary use of the batch manager's unit mode,
+  // not to be used by an external application,
   // as this code bellow will be deleted when a tag selector is added.
   if (isset($_REQUEST['tag_list']))
   {
-    if (isset($params['tag_ids']))
-    {
-      return new PwgError(WS_ERR_INVALID_PARAM, 'Do not use tag_list and tag_ids at the same time.');
-    }
-
     // clean user input
     foreach ($_REQUEST['tag_list'] as $idx => $tag_candidate)
     {
@@ -2841,9 +3128,10 @@ SELECT *
     }
 
     $tag_list = get_tag_ids($_REQUEST['tag_list']);
-    set_tags($tag_list, $params['image_id']);
-  }  
+    set_tags_of(array_fill_keys($image_ids, $tag_list));
+  }
 
+  // once for the whole call, not once per image
   invalidate_user_cache();
 }
 
